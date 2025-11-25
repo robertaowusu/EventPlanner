@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Event Planner</string>
+    <string name="add_event">Add Event</string>
+    <string name="edit_event">Edit Event</string>
+    <string name="save">Save</string>
+    <string name="update">Update</string>
+    <string name="delete_event">Delete Event</string>
+    <string name="delete_event_prompt">Remove %1$s?</string>
+    <string name="header_subtitle">Keep tabs on every meetup, workshop, or celebration.</string>
+    <string name="empty_state">No events yet. Tap the + button to create your first one!</string>
+    <string name="refresh">Refresh</string>
+    <string name="title_required">Title is required</string>
+    <string name="date_required">Date is required</string>
+    <string name="location_required">Location is required</string>
+    <string name="invalid_date">Use format YYYY-MM-DD</string>
+    <string name="pick_date">Pick date</string>
+</resources>
+
