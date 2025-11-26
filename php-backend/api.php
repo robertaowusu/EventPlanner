@@ -42,12 +42,13 @@ final class SqliteEventRepository implements EventRepository
             title TEXT NOT NULL,
             date TEXT NOT NULL,
             location TEXT NOT NULL,
-            details TEXT DEFAULT ""
+            details TEXT DEFAULT "",
+            category TEXT DEFAULT "General"
         )');
-        $this->ensureUserColumn();
+        $this->ensureColumns();
     }
 
-    private function ensureUserColumn(): void
+    private function ensureColumns(): void
     {
         $columns = $this->pdo->query('PRAGMA table_info(events)')->fetchAll(\PDO::FETCH_ASSOC);
         $hasUser = array_reduce($columns, static function ($carry, $column) {
@@ -55,6 +56,12 @@ final class SqliteEventRepository implements EventRepository
         }, false);
         if (!$hasUser) {
             $this->pdo->exec('ALTER TABLE events ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0');
+        }
+        $hasCategory = array_reduce($columns, static function ($carry, $column) {
+            return $carry || strtolower($column['name']) === 'category';
+        }, false);
+        if (!$hasCategory) {
+            $this->pdo->exec('ALTER TABLE events ADD COLUMN category TEXT DEFAULT "General"');
         }
     }
 
@@ -76,14 +83,15 @@ final class SqliteEventRepository implements EventRepository
     public function create(array $payload, int $userId): array
     {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO events(user_id, title, date, location, details) VALUES (:user_id, :title, :date, :location, :details)'
+            'INSERT INTO events(user_id, title, date, location, details, category) VALUES (:user_id, :title, :date, :location, :details, :category)'
         );
         $stmt->execute([
             ':user_id' => $userId,
             ':title' => $payload['title'],
             ':date' => $payload['date'],
             ':location' => $payload['location'],
-            ':details' => $payload['details']
+            ':details' => $payload['details'],
+            ':category' => $payload['category']
         ]);
         return $this->find((int)$this->pdo->lastInsertId(), $userId);
     }
@@ -91,13 +99,14 @@ final class SqliteEventRepository implements EventRepository
     public function update(int $id, array $payload, int $userId): ?array
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE events SET title = :title, date = :date, location = :location, details = :details WHERE id = :id AND user_id = :user_id'
+            'UPDATE events SET title = :title, date = :date, location = :location, details = :details, category = :category WHERE id = :id AND user_id = :user_id'
         );
         $stmt->execute([
             ':title' => $payload['title'],
             ':date' => $payload['date'],
             ':location' => $payload['location'],
             ':details' => $payload['details'],
+            ':category' => $payload['category'],
             ':id' => $id,
             ':user_id' => $userId
         ]);
@@ -148,7 +157,8 @@ final class JsonEventRepository implements EventRepository
             'title' => $payload['title'],
             'date' => $payload['date'],
             'location' => $payload['location'],
-            'details' => $payload['details']
+            'details' => $payload['details'],
+            'category' => $payload['category']
         ];
         $events[] = $event;
         $this->write($events);
@@ -164,6 +174,7 @@ final class JsonEventRepository implements EventRepository
                 $event['date'] = $payload['date'];
                 $event['location'] = $payload['location'];
                 $event['details'] = $payload['details'];
+                $event['category'] = $payload['category'];
                 $this->write($events);
                 return $event;
             }
@@ -612,6 +623,8 @@ function validatePayload(array $payload): array
     $title = trim($payload['title'] ?? '');
     $date = trim($payload['date'] ?? '');
     $location = trim($payload['location'] ?? '');
+    $category = trim($payload['category'] ?? 'General');
+    $allowedCategories = ['General', 'Work', 'Personal', 'Travel', 'Learning', 'Errand'];
     if ($title === '') {
         respond(422, ['error' => 'An event title is required']);
     }
@@ -624,12 +637,16 @@ function validatePayload(array $payload): array
     if ($location === '') {
         respond(422, ['error' => 'An event location is required']);
     }
+    if (!in_array($category, $allowedCategories, true)) {
+        respond(422, ['error' => 'Invalid category']);
+    }
 
     return [
         'title' => $title,
         'date' => $date,
         'location' => $location,
-        'details' => trim($payload['details'] ?? '')
+        'details' => trim($payload['details'] ?? ''),
+        'category' => $category
     ];
 }
 

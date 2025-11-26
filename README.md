@@ -1,6 +1,6 @@
 ## Event Planner (Android + PHP)
 
-This workspace contains a mobile Event Planner written in Android/Java with a lightweight PHP backend. The Android client now includes an email/password login screen plus the standard event list, while the PHP API handles user accounts, issues auth tokens, and persists event data in SQLite (with a JSON fallback when SQLite isn’t available).
+This workspace contains a mobile Event Planner written in Android/Java with a lightweight PHP backend. The Android client now includes an email/password login screen and a rich dashboard that surfaces today’s events, upcoming items, and category-based carousels with search/filter controls, while the PHP API handles user accounts, issues auth tokens, and persists event data in SQLite (with a JSON fallback when SQLite isn’t available).
 
 ### Structure
 

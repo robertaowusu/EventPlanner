@@ -3,10 +3,14 @@ package com.example.eventplanner;
 import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
@@ -23,9 +27,17 @@ import com.google.android.material.textfield.TextInputLayout;
 
 import org.json.JSONObject;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -34,11 +46,18 @@ import retrofit2.Response;
 public class MainActivity extends AppCompatActivity implements EventAdapter.EventActions {
 
     private static final String TAG = "EventPlanner";
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final String DEFAULT_CATEGORY = "General";
+    private static final String[] CATEGORY_VALUES = {"General", "Work", "Personal", "Travel", "Learning", "Errand"};
+
     private ActivityMainBinding binding;
-    private EventAdapter adapter;
+    private DashboardAdapter adapter;
     private EventApi api;
+    private final List<Event> allEvents = new ArrayList<>();
     private ActivityResultLauncher<Intent> authLauncher;
     private boolean awaitingAuth;
+    private String searchQuery = "";
+    private String selectedCategoryFilter;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -47,7 +66,7 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         setContentView(binding.getRoot());
 
         api = ApiClient.getEventApi();
-        adapter = new EventAdapter(this);
+        adapter = new DashboardAdapter(this);
         binding.eventList.setLayoutManager(new LinearLayoutManager(this));
         binding.eventList.setAdapter(adapter);
         binding.addEvent.setOnClickListener(v -> showEventDialog(null));
@@ -60,6 +79,8 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
             return false;
         });
 
+        setupFilterRow();
+
         authLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
             awaitingAuth = false;
             if (result.getResultCode() == RESULT_OK) {
@@ -71,6 +92,37 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         });
 
         ensureAuthenticated();
+    }
+
+    private void setupFilterRow() {
+        binding.inputSearch.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                searchQuery = s == null ? "" : s.toString();
+                applyFilters();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
+
+        ArrayAdapter<CharSequence> filterAdapter = ArrayAdapter.createFromResource(
+                this,
+                R.array.event_categories_filter,
+                android.R.layout.simple_list_item_1);
+        binding.inputFilterCategory.setAdapter(filterAdapter);
+        binding.inputFilterCategory.setText(getString(R.string.category_all), false);
+        selectedCategoryFilter = getString(R.string.category_all);
+        binding.inputFilterCategory.setOnItemClickListener((parent, view, position, id) -> {
+            Object item = parent.getItemAtPosition(position);
+            selectedCategoryFilter = item == null ? getString(R.string.category_all) : item.toString();
+            applyFilters();
+        });
     }
 
     private void ensureAuthenticated() {
@@ -97,9 +149,9 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
             public void onResponse(Call<List<Event>> call, Response<List<Event>> response) {
                 binding.progress.setVisibility(View.GONE);
                 if (response.isSuccessful() && response.body() != null) {
-                    List<Event> events = response.body();
-                    adapter.replace(events);
-                    updateEmptyState(events == null || events.isEmpty());
+                    allEvents.clear();
+                    allEvents.addAll(response.body());
+                    applyFilters();
                 } else {
                     handleError(response, "Failed to load events");
                 }
@@ -115,6 +167,93 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         });
     }
 
+    private void applyFilters() {
+        if (awaitingAuth) {
+            return;
+        }
+        List<Event> filtered = new ArrayList<>();
+        for (Event event : allEvents) {
+            if (!matchesSearch(event) || !matchesCategoryFilter(event)) {
+                continue;
+            }
+            filtered.add(event);
+        }
+        List<DashboardSection> sections = buildSections(filtered);
+        adapter.setSections(sections);
+        updateEmptyState(filtered.isEmpty());
+    }
+
+    private boolean matchesSearch(Event event) {
+        if (TextUtils.isEmpty(searchQuery)) {
+            return true;
+        }
+        String lower = searchQuery.toLowerCase(Locale.getDefault());
+        return (event.getTitle() != null && event.getTitle().toLowerCase(Locale.getDefault()).contains(lower))
+                || (event.getLocation() != null && event.getLocation().toLowerCase(Locale.getDefault()).contains(lower))
+                || (event.getDescription() != null && event.getDescription().toLowerCase(Locale.getDefault()).contains(lower));
+    }
+
+    private boolean matchesCategoryFilter(Event event) {
+        if (TextUtils.isEmpty(selectedCategoryFilter) || getString(R.string.category_all).equalsIgnoreCase(selectedCategoryFilter)) {
+            return true;
+        }
+        String category = sanitizeCategory(event.getCategory());
+        return selectedCategoryFilter.equalsIgnoreCase(category);
+    }
+
+    private List<DashboardSection> buildSections(List<Event> events) {
+        List<DashboardSection> sections = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+        List<Event> todayEvents = new ArrayList<>();
+        List<Event> upcomingEvents = new ArrayList<>();
+        Map<String, List<Event>> byCategory = new LinkedHashMap<>();
+        for (String category : CATEGORY_VALUES) {
+            byCategory.put(category, new ArrayList<>());
+        }
+
+        for (Event event : events) {
+            LocalDate eventDate = parseDate(event.getDate());
+            if (eventDate != null) {
+                if (eventDate.isEqual(today)) {
+                    todayEvents.add(event);
+                } else if (eventDate.isAfter(today)) {
+                    upcomingEvents.add(event);
+                }
+            }
+            String category = sanitizeCategory(event.getCategory());
+            byCategory.computeIfAbsent(category, key -> new ArrayList<>()).add(event);
+        }
+
+        if (!todayEvents.isEmpty()) {
+            sections.add(new DashboardSection(getString(R.string.today_section), todayEvents, DashboardSection.Type.TODAY));
+        }
+
+        if (!upcomingEvents.isEmpty()) {
+            upcomingEvents.sort(Comparator.comparing(event -> parseDate(event.getDate()),
+                    Comparator.nullsLast(Comparator.naturalOrder())));
+            sections.add(new DashboardSection(getString(R.string.upcoming_section), upcomingEvents, DashboardSection.Type.UPCOMING));
+        }
+
+        for (Map.Entry<String, List<Event>> entry : byCategory.entrySet()) {
+            if (entry.getValue().isEmpty()) {
+                continue;
+            }
+            sections.add(new DashboardSection(getString(R.string.category_section, entry.getKey()), entry.getValue(), DashboardSection.Type.CATEGORY));
+        }
+        return sections;
+    }
+
+    private LocalDate parseDate(String raw) {
+        if (TextUtils.isEmpty(raw)) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw, DATE_FORMATTER);
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
+    }
+
     private void showEventDialog(@Nullable Event existing) {
         LayoutInflater inflater = LayoutInflater.from(this);
         View dialogView = inflater.inflate(R.layout.dialog_event, null, false);
@@ -122,6 +261,8 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         EditText date = dialogView.findViewById(R.id.input_date);
         EditText location = dialogView.findViewById(R.id.input_location);
         EditText description = dialogView.findViewById(R.id.input_description);
+        AutoCompleteTextView categoryInput = dialogView.findViewById(R.id.input_category);
+        setupCategoryDropdown(categoryInput);
 
         configureDatePicker(dialogView, date);
 
@@ -130,12 +271,14 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
             date.setText(existing.getDate());
             location.setText(existing.getLocation());
             description.setText(existing.getDescription());
+            categoryInput.setText(sanitizeCategory(existing.getCategory()), false);
         } else {
             Calendar calendar = Calendar.getInstance();
             date.setText(String.format(Locale.getDefault(), "%04d-%02d-%02d",
                     calendar.get(Calendar.YEAR),
                     calendar.get(Calendar.MONTH) + 1,
                     calendar.get(Calendar.DAY_OF_MONTH)));
+            categoryInput.setText(DEFAULT_CATEGORY, false);
         }
 
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -147,27 +290,27 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         dialog.setOnShowListener(d -> {
             Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             positive.setOnClickListener(v -> {
-                if (!validateForm(title, date, location)) {
+                if (!validateForm(title, date, location, categoryInput)) {
                     return;
                 }
                 if (existing == null) {
                     dialog.dismiss();
-                    createEvent(title, date, location, description);
+                    createEvent(title, date, location, description, categoryInput);
                 } else {
                     dialog.dismiss();
-                    updateEvent(existing.getId(), title, date, location, description);
+                    updateEvent(existing.getId(), title, date, location, description, categoryInput);
                 }
             });
         });
         dialog.show();
     }
 
-    private void createEvent(EditText title, EditText date, EditText location, EditText description) {
-        if (!validateForm(title, date, location)) {
+    private void createEvent(EditText title, EditText date, EditText location, EditText description, AutoCompleteTextView categoryInput) {
+        if (!validateForm(title, date, location, categoryInput)) {
             return;
         }
 
-        Event event = buildEventFromInputs(title, date, location, description);
+        Event event = buildEventFromInputs(title, date, location, description, categoryInput);
 
         api.createEvent(event).enqueue(new Callback<Event>() {
             @Override
@@ -188,12 +331,12 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         });
     }
 
-    private void updateEvent(long id, EditText title, EditText date, EditText location, EditText description) {
-        if (!validateForm(title, date, location)) {
+    private void updateEvent(long id, EditText title, EditText date, EditText location, EditText description, AutoCompleteTextView categoryInput) {
+        if (!validateForm(title, date, location, categoryInput)) {
             return;
         }
 
-        Event event = buildEventFromInputs(title, date, location, description);
+        Event event = buildEventFromInputs(title, date, location, description, categoryInput);
 
         api.updateEvent(id, event).enqueue(new Callback<Event>() {
             @Override
@@ -273,11 +416,20 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         picker.show();
     }
 
-    private boolean validateForm(EditText titleInput, EditText dateInput, EditText locationInput) {
+    private void setupCategoryDropdown(AutoCompleteTextView categoryInput) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_list_item_1,
+                CATEGORY_VALUES);
+        categoryInput.setAdapter(adapter);
+    }
+
+    private boolean validateForm(EditText titleInput, EditText dateInput, EditText locationInput, AutoCompleteTextView categoryInput) {
         boolean valid = true;
         valid &= validateRequired(titleInput, R.string.title_required);
         valid &= validateDate(dateInput);
         valid &= validateRequired(locationInput, R.string.location_required);
+        valid &= validateCategory(categoryInput);
         return valid;
     }
 
@@ -285,6 +437,17 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         CharSequence text = input.getText();
         if (TextUtils.isEmpty(text) || TextUtils.isEmpty(text.toString().trim())) {
             input.setError(getString(errorRes));
+            input.requestFocus();
+            return false;
+        }
+        input.setError(null);
+        return true;
+    }
+
+    private boolean validateCategory(AutoCompleteTextView input) {
+        CharSequence text = input.getText();
+        if (TextUtils.isEmpty(text)) {
+            input.setError(getString(R.string.category_field));
             input.requestFocus();
             return false;
         }
@@ -309,13 +472,26 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         return true;
     }
 
-    private Event buildEventFromInputs(EditText title, EditText date, EditText location, EditText description) {
+    private Event buildEventFromInputs(EditText title, EditText date, EditText location, EditText description, AutoCompleteTextView categoryInput) {
         Event event = new Event();
         event.setTitle(title.getText().toString().trim());
         event.setDate(date.getText().toString().trim());
         event.setLocation(location.getText().toString().trim());
         event.setDescription(description.getText().toString().trim());
+        event.setCategory(sanitizeCategory(categoryInput.getText().toString()));
         return event;
+    }
+
+    private String sanitizeCategory(String raw) {
+        if (TextUtils.isEmpty(raw)) {
+            return DEFAULT_CATEGORY;
+        }
+        for (String option : CATEGORY_VALUES) {
+            if (option.equalsIgnoreCase(raw)) {
+                return option;
+            }
+        }
+        return DEFAULT_CATEGORY;
     }
 
     private void handleError(Response<?> response, String fallbackMessage) {
@@ -350,7 +526,7 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
     private void handleUnauthorized() {
         SessionManager.clearToken(this);
         ApiClient.setAuthToken(null);
-        adapter.replace(null);
+        adapter.setSections(null);
         updateEmptyState(true);
         showMessage("Please login to continue");
         ensureAuthenticated();
@@ -359,7 +535,11 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
     private void logout() {
         SessionManager.clearToken(this);
         ApiClient.setAuthToken(null);
-        adapter.replace(null);
+        allEvents.clear();
+        adapter.setSections(null);
+        binding.inputSearch.setText("");
+        binding.inputFilterCategory.setText(getString(R.string.category_all), false);
+        selectedCategoryFilter = getString(R.string.category_all);
         updateEmptyState(true);
         showMessage(getString(R.string.logout_success));
         awaitingAuth = false;
@@ -381,4 +561,3 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
                 .show();
     }
 }
-

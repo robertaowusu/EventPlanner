@@ -10,6 +10,7 @@ public class Event {
 
     @SerializedName("details")
     private String description;
+    private String category = "General";
 
     public long getId() {
         return id;
@@ -51,5 +52,11 @@ public class Event {
         this.description = description;
     }
 
-}
+    public String getCategory() {
+        return category;
+    }
 
+    public void setCategory(String category) {
+        this.category = category;
+    }
+}

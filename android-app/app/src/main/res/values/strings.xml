@@ -24,5 +24,13 @@
     <string name="please_login">Sign in or create a new account to continue</string>
     <string name="logout">Logout</string>
     <string name="logout_success">Signed out</string>
+    <string name="search_hint">Search events</string>
+    <string name="filter_category">Filter category</string>
+    <string name="category_field">Category</string>
+    <string name="category_all">All</string>
+    <string name="today_section">Today</string>
+    <string name="upcoming_section">Upcoming</string>
+    <string name="category_section">Category: %1$s</string>
+    <string name="card_meta">%1$s • %2$s</string>
 </resources>
 

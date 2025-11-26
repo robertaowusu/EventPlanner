@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="event_categories">
+        <item>General</item>
+        <item>Work</item>
+        <item>Personal</item>
+        <item>Travel</item>
+        <item>Learning</item>
+        <item>Errand</item>
+    </string-array>
+
+    <string-array name="event_categories_filter">
+        <item>@string/category_all</item>
+        <item>General</item>
+        <item>Work</item>
+        <item>Personal</item>
+        <item>Travel</item>
+        <item>Learning</item>
+        <item>Errand</item>
+    </string-array>
+</resources>
+
