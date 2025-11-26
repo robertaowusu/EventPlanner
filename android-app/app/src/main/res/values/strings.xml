@@ -14,5 +14,15 @@
     <string name="location_required">Location is required</string>
     <string name="invalid_date">Use format YYYY-MM-DD</string>
     <string name="pick_date">Pick date</string>
+    <string name="email">Email</string>
+    <string name="password">Password</string>
+    <string name="login">Login</string>
+    <string name="register">Register</string>
+    <string name="email_required">Valid email is required</string>
+    <string name="password_required">Password must be at least 6 characters</string>
+    <string name="welcome_back">Welcome</string>
+    <string name="please_login">Sign in or create a new account to continue</string>
+    <string name="logout">Logout</string>
+    <string name="logout_success">Signed out</string>
 </resources>
 

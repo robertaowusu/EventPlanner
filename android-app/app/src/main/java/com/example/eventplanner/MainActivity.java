@@ -1,6 +1,7 @@
 package com.example.eventplanner;
 
 import android.app.DatePickerDialog;
+import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
@@ -10,6 +11,8 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -34,6 +37,8 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
     private ActivityMainBinding binding;
     private EventAdapter adapter;
     private EventApi api;
+    private ActivityResultLauncher<Intent> authLauncher;
+    private boolean awaitingAuth;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -45,19 +50,46 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
         adapter = new EventAdapter(this);
         binding.eventList.setLayoutManager(new LinearLayoutManager(this));
         binding.eventList.setAdapter(adapter);
+        binding.addEvent.setOnClickListener(v -> showEventDialog(null));
+        binding.topAppBar.inflateMenu(R.menu.menu_main);
         binding.topAppBar.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == R.id.action_refresh) {
-                loadEvents();
+            if (item.getItemId() == R.id.action_logout) {
+                logout();
                 return true;
             }
             return false;
         });
-        binding.addEvent.setOnClickListener(v -> showEventDialog(null));
 
-        loadEvents();
+        authLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            awaitingAuth = false;
+            if (result.getResultCode() == RESULT_OK) {
+                ApiClient.setAuthToken(SessionManager.getToken(this));
+                loadEvents();
+            } else {
+                finish();
+            }
+        });
+
+        ensureAuthenticated();
+    }
+
+    private void ensureAuthenticated() {
+        String token = SessionManager.getToken(this);
+        if (TextUtils.isEmpty(token)) {
+            if (!awaitingAuth) {
+                awaitingAuth = true;
+                authLauncher.launch(new Intent(this, AuthActivity.class));
+            }
+        } else {
+            ApiClient.setAuthToken(token);
+            loadEvents();
+        }
     }
 
     private void loadEvents() {
+        if (awaitingAuth) {
+            return;
+        }
         binding.progress.setVisibility(View.VISIBLE);
         binding.emptyView.setVisibility(View.GONE);
         api.getEvents().enqueue(new Callback<List<Event>>() {
@@ -98,6 +130,12 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
             date.setText(existing.getDate());
             location.setText(existing.getLocation());
             description.setText(existing.getDescription());
+        } else {
+            Calendar calendar = Calendar.getInstance();
+            date.setText(String.format(Locale.getDefault(), "%04d-%02d-%02d",
+                    calendar.get(Calendar.YEAR),
+                    calendar.get(Calendar.MONTH) + 1,
+                    calendar.get(Calendar.DAY_OF_MONTH)));
         }
 
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -281,6 +319,10 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
     }
 
     private void handleError(Response<?> response, String fallbackMessage) {
+        if (response.code() == 401) {
+            handleUnauthorized();
+            return;
+        }
         String message = fallbackMessage;
         try {
             if (response.errorBody() != null) {
@@ -303,6 +345,25 @@ public class MainActivity extends AppCompatActivity implements EventAdapter.Even
 
     private void showMessage(String message) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void handleUnauthorized() {
+        SessionManager.clearToken(this);
+        ApiClient.setAuthToken(null);
+        adapter.replace(null);
+        updateEmptyState(true);
+        showMessage("Please login to continue");
+        ensureAuthenticated();
+    }
+
+    private void logout() {
+        SessionManager.clearToken(this);
+        ApiClient.setAuthToken(null);
+        adapter.replace(null);
+        updateEmptyState(true);
+        showMessage(getString(R.string.logout_success));
+        awaitingAuth = false;
+        ensureAuthenticated();
     }
 
     @Override

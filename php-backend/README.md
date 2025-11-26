@@ -13,7 +13,9 @@ First run creates `data/events.sqlite` (or `data/events.json` when SQLite isn’
 
 ### Endpoints
 
-- `GET /events` – list events
+- `POST /auth/register` – create account (`email`, `password`)
+- `POST /auth/login` – obtain token (`email`, `password`)
+- `GET /events` – list events (requires `Authorization: Bearer <token>`)
 - `GET /events/{id}` – fetch one
 - `POST /events` – create (`title`, `date`, `location`, `details`)
 - `PUT /events/{id}` – update the same fields
@@ -22,7 +24,12 @@ First run creates `data/events.sqlite` (or `data/events.json` when SQLite isn’
 All bodies/responses are JSON. Example request:
 
 ```bash
+TOKEN=$(curl -s -X POST http://localhost:8080/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"me@example.com","password":"secret123"}' | jq -r .token)
+
 curl -X POST http://localhost:8080/events \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"title":"Sprint Demo","date":"2025-12-01","location":"HQ","details":"Share roadmap"}'
 ```
